@@ -1,0 +1,56 @@
+name: YouTube Downloader
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: '다운로드할 유튜브 영상/음원 URL'
+        required: true
+        type: string
+      extract_type:
+        description: '추출 방식 선택'
+        required: true
+        default: 'audio'
+        type: choice
+        options:
+          - audio (MP3 음원 추출)
+          - video (최고화질 MP4 영상)
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 저장소 체크아웃
+        uses: actions/checkout@v4
+
+      - name: Python 설정
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: FFmpeg 설치 (음원/영상 병합용)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: yt-dlp 및 필수 패키지 설치
+        run: |
+          python -m pip install --upgrade pip
+          pip install yt-dlp
+
+      - name: 유튜브 음원(MP3) 추출 실행
+        if: ${{ startsWith(inputs.extract_type, 'audio') }}
+        run: |
+          yt-dlp -x --audio-format mp3 --audio-quality 192K -o "downloads/%(title)s.%(ext)s" "${{ inputs.url }}"
+
+      - name: 유튜브 영상(MP4) 추출 실행
+        if: ${{ startsWith(inputs.extract_type, 'video') }}
+        run: |
+          yt-dlp -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4] / b" -o "downloads/%(title)s.%(ext)s" "${{ inputs.url }}"
+
+      - name: 다운로드한 파일 아티팩트 업로드
+        uses: actions/upload-artifact@v4
+        with:
+          name: youtube-output-file
+          path: downloads/
