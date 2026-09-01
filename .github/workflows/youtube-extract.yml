@@ -27,7 +27,7 @@ jobs:
       - name: Python 설정
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.12'
 
       - name: FFmpeg 설치 (음원/영상 병합용)
         run: |
@@ -39,15 +39,19 @@ jobs:
           python -m pip install --upgrade pip
           pip install yt-dlp
 
+      - name: 쿠키 파일 생성
+        run: |
+          echo "${{ secrets.YOUTUBE_COOKIES }}" > cookies.txt
+
       - name: 유튜브 음원(MP3) 추출 실행
         if: ${{ startsWith(inputs.extract_type, 'audio') }}
         run: |
-          yt-dlp -x --audio-format mp3 --audio-quality 192K -o "downloads/%(title)s.%(ext)s" "${{ inputs.url }}"
+          yt-dlp --cookies cookies.txt -x --audio-format mp3 --audio-quality 192K -o "downloads/%(title)s.%(ext)s" "${{ inputs.url }}"
 
       - name: 유튜브 영상(MP4) 추출 실행
         if: ${{ startsWith(inputs.extract_type, 'video') }}
         run: |
-          yt-dlp -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4] / b" -o "downloads/%(title)s.%(ext)s" "${{ inputs.url }}"
+          yt-dlp --cookies cookies.txt -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4] / b" -o "downloads/%(title)s.%(ext)s" "${{ inputs.url }}"
 
       - name: 다운로드한 파일 아티팩트 업로드
         uses: actions/upload-artifact@v4
