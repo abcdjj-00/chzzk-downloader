@@ -25,8 +25,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          pip install --upgrade yt-dlp
-
+          pip install -U --pre "yt-dlp[default]"
+          
       - name: Download Video
         run: |
           URL="${{ github.event.inputs.url }}"
