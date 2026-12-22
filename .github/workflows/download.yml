@@ -19,50 +19,37 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - name: Install Tools
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          pip install -U --pre "yt-dlp[default]"
-
-          # sourceURL이 없으면 건너뛰도록 yt-dlp 수정
-          python - <<'EOF'
-          import pathlib, yt_dlp.extractor.common as c
-          p = pathlib.Path(c.__file__)
-          old = "ms_info['initialization_url'] = initialization.attrib['sourceURL']"
-          s = p.read_text(encoding='utf-8')
-          if old in s:
-              p.write_text(s.replace(old, "if 'sourceURL' in initialization.attrib: " + old), encoding='utf-8')
-              print('패치 완료')
-          else:
-              print('패치할 줄이 없음')
-          EOF
-
+          pip install --upgrade yt-dlp
       - name: Download Video
-        env:
-          URL: ${{ github.event.inputs.url }}
-          CUSTOM_NAME: ${{ github.event.inputs.file_name }}
-          START: ${{ github.event.inputs.start_time }}
-          END: ${{ github.event.inputs.end_time }}
         run: |
+          URL="${{ github.event.inputs.url }}"
+          CUSTOM_NAME="${{ github.event.inputs.file_name }}"
+          START="${{ github.event.inputs.start_time }}"
+          END="${{ github.event.inputs.end_time }}"
+          
+          if [ -z "$START" ]; then
+            START="00:00:00"
+          fi
           if [ -z "$CUSTOM_NAME" ]; then
-            NAME="%(title).80B"
+            FILENAME_FORMAT="%(title)s.%(ext)s"
           else
-            NAME="$CUSTOM_NAME"
+            FILENAME_FORMAT="${CUSTOM_NAME}.%(ext)s"
           fi
-
-          ARGS=(-v -f "b[protocol=https]/bv*+ba/b" --merge-output-format mp4 -o "${NAME}.%(ext)s")
-
-          # 시간을 하나라도 입력했을 때만 구간 다운로드
-          if [ -n "$START" ] || [ -n "$END" ]; then
-            ARGS+=(--download-sections "*${START:-00:00:00}-${END:-inf}")
+          if [ -z "$END" ]; then
+            echo "전체 영상을 다운로드합니다."
+            yt-dlp --merge-output-format mp4 -o "$FILENAME_FORMAT" "$URL"
+          else
+            echo "지정된 구간($START ~ $END)을 다운로드합니다."
+            yt-dlp --merge-output-format mp4 --download-sections "*$START-$END" -o "$FILENAME_FORMAT" "$URL"
           fi
-
-          yt-dlp "${ARGS[@]}" "$URL"
-
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
           name: chzzk-downloaded-video
           path: ./*.mp4
-          if-no-files-found: error
