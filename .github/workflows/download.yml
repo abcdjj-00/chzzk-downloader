@@ -28,32 +28,16 @@ jobs:
           pip install -U --pre "yt-dlp[default]"
 
       - name: Download Video
-        run: |
-          URL="${{ github.event.inputs.url }}"
-          CUSTOM_NAME="${{ github.event.inputs.file_name }}"
-          START="${{ github.event.inputs.start_time }}"
-          END="${{ github.event.inputs.end_time }}"
-          
-          if [ -z "$START" ]; then
-            START="00:00:00"
-          fi
-
-          if [ -z "$CUSTOM_NAME" ]; then
-            FILENAME_FORMAT="%(title)s.%(ext)s"
-          else
-            FILENAME_FORMAT="${CUSTOM_NAME}.%(ext)s"
-          fi
-
-          if [ -z "$END" ]; then
-            echo "전체 영상을 다운로드합니다."
-            yt-dlp --merge-output-format mp4 -o "$FILENAME_FORMAT" "$URL"
-          else
-            echo "지정된 구간($START ~ $END)을 다운로드합니다."
-            yt-dlp --merge-output-format mp4 --download-sections "*$START-$END" -o "$FILENAME_FORMAT" "$URL"
-          fi
+        env:
+          URL: ${{ github.event.inputs.url }}
+          NAME: ${{ github.event.inputs.file_name }}
+          START: ${{ github.event.inputs.start_time }}
+          END: ${{ github.event.inputs.end_time }}
+        run: python chzzk_dl.py
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
           name: chzzk-downloaded-video
           path: ./*.mp4
+          compression-level: 0
