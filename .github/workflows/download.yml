@@ -3,66 +3,92 @@ on:
   workflow_dispatch:
     inputs:
       url:
-        description: '다운로드할 영상 주소'
+        description: '영상 주소'
         required: true
       file_name:
-        description: '저장할 파일 이름 (선택사항, 확장자 미포함. 비워두면 영상 제목으로 저장)'
+        description: '파일 이름 (선택, 확장자 제외)'
         required: false
       start_time:
-        description: '시작 시간 (예: 00:00:00, 비워두면 처음부터)'
+        description: '시작 시간 (예: 00:10:00)'
         required: false
       end_time:
-        description: '종료 시간 (예: 01:00:00, 비워두면 끝까지)'
+        description: '종료 시간 (예: 01:00:00)'
         required: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Install Tools
+      - name: Install ffmpeg
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          pip install -U --pre "yt-dlp[default]"
-
-          # sourceURL이 없으면 건너뛰도록 yt-dlp 수정
-          python - <<'EOF'
-          import pathlib, yt_dlp.extractor.common as c
-          p = pathlib.Path(c.__file__)
-          old = "ms_info['initialization_url'] = initialization.attrib['sourceURL']"
-          s = p.read_text(encoding='utf-8')
-          if old in s:
-              p.write_text(s.replace(old, "if 'sourceURL' in initialization.attrib: " + old), encoding='utf-8')
-              print('패치 완료')
-          else:
-              print('패치할 줄이 없음')
-          EOF
 
       - name: Download Video
         env:
-          URL: ${{ github.event.inputs.url }}
-          CUSTOM_NAME: ${{ github.event.inputs.file_name }}
-          START: ${{ github.event.inputs.start_time }}
-          END: ${{ github.event.inputs.end_time }}
+          URL: ${{ inputs.url }}
+          NAME: ${{ inputs.file_name }}
+          START: ${{ inputs.start_time }}
+          END: ${{ inputs.end_time }}
         run: |
-          if [ -z "$CUSTOM_NAME" ]; then
-            NAME="%(title).80B"
-          else
-            NAME="$CUSTOM_NAME"
-          fi
+          python3 - <<'EOF'
+          import json, os, re, subprocess, sys, urllib.parse, urllib.request
+          import xml.etree.ElementTree as ET
 
-          ARGS=(-v -f "b[protocol=https]/bv*+ba/b" --merge-output-format mp4 -o "${NAME}.%(ext)s")
+          UA = 'Mozilla/5.0'
 
-          # 시간을 하나라도 입력했을 때만 구간 다운로드
-          if [ -n "$START" ] || [ -n "$END" ]; then
-            ARGS+=(--download-sections "*${START:-00:00:00}-${END:-inf}")
-          fi
+          def get(url, accept='application/json'):
+              req = urllib.request.Request(url, headers={'User-Agent': UA, 'Accept': accept})
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  return r.read().decode('utf-8')
 
-          yt-dlp "${ARGS[@]}" "$URL"
+          m = re.search(r'/video/(\d+)', os.environ['URL'])
+          if not m:
+              sys.exit('주소는 https://chzzk.naver.com/video/숫자 형태여야 합니다.')
+          info = json.loads(get('https://api.chzzk.naver.com/service/v3/videos/' + m[1]))['content']
+
+          source = None
+          if info.get('videoId') and info.get('inKey'):
+              query = urllib.parse.urlencode({'key': info['inKey'], 'env': 'real', 'lc': 'en_US', 'cpl': 'en_US'})
+              mpd = ET.fromstring(get(f"https://apis.naver.com/neonplayer/vodplay/v1/playback/{info['videoId']}?{query}", 'application/dash+xml'))
+              mp4, hls = [], []
+              for rep in mpd.iter():
+                  if not rep.tag.endswith('Representation'):
+                      continue
+                  height = int(rep.get('height') or 0)
+                  for child in rep:
+                      text = (child.text or '').strip()
+                      if child.tag.endswith('BaseURL') and '.mp4' in text:
+                          mp4.append((height, text))
+                  for value in rep.attrib.values():
+                      if '.m3u8' in value:
+                          hls.append((height, value))
+              found = mp4 or hls
+              if found:
+                  source = max(found)[1]
+          elif info.get('liveRewindPlaybackJson'):
+              media = json.loads(info['liveRewindPlaybackJson'])['media']
+              source = media[0]['path']
+
+          if not source:
+              sys.exit('받을 수 있는 주소를 못 찾았습니다. (성인 인증, 비공개, 형식 변경 등)')
+
+          name = os.environ['NAME'].strip() or info['videoTitle']
+          name = re.sub(r'[\\/:*?"<>|\r\n]', '_', name)[:60].strip()
+
+          cmd = ['ffmpeg', '-hide_banner', '-loglevel', 'warning', '-stats', '-user_agent', UA]
+          if os.environ['START']:
+              cmd += ['-ss', os.environ['START']]
+          if os.environ['END']:
+              cmd += ['-to', os.environ['END']]
+          cmd += ['-i', source, '-c', 'copy', f'./{name}.mp4']
+          sys.exit(subprocess.run(cmd).returncode)
+          EOF
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
           name: chzzk-downloaded-video
           path: ./*.mp4
+          compression-level: 0
           if-no-files-found: error
